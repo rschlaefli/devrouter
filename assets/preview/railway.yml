@@ -1,0 +1,53 @@
+# Install only in a dedicated private control repository on a protected default
+# branch. Review all runner trust and environment protections before enabling.
+name: Railway preview request
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [start, status, stop, comment, closed, profiles]
+        required: true
+      branch:
+        type: string
+      pr:
+        type: string
+      comment:
+        type: string
+      alias:
+        type: string
+      hours:
+        type: choice
+        options: ['1', '2']
+permissions: {}
+jobs:
+  preview:
+    if: github.event.repository.private && github.ref_protected && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.RAILWAY_PREVIEWS_ENABLED == 'true'
+    runs-on: [self-hosted, railway-preview-operator]
+    environment: railway-preview
+    timeout-minutes: 50
+    steps:
+      - name: Run the locally pinned operator
+        shell: bash
+        env:
+          ACTION: ${{ inputs.action }}
+          BRANCH: ${{ inputs.branch }}
+          PR_NUMBER: ${{ inputs.pr }}
+          COMMENT_ID: ${{ inputs.comment }}
+          ALIAS: ${{ inputs.alias }}
+          HOURS: ${{ inputs.hours }}
+        run: |
+          set -eu
+          case "$ACTION" in
+            start|status|stop|comment|closed|profiles) ;;
+            *) exit 2 ;;
+          esac
+          args=(preview "$ACTION" --json --request-id "workflow-$GITHUB_REPOSITORY_ID-$GITHUB_RUN_ID")
+          if [[ -n "$BRANCH" ]]; then args+=("--branch=$BRANCH"); fi
+          if [[ -n "$PR_NUMBER" ]]; then args+=("--pr=$PR_NUMBER"); fi
+          if [[ -n "$COMMENT_ID" ]]; then args+=("--comment=$COMMENT_ID"); fi
+          if [[ "$ACTION" == start ]]; then
+            args+=("--hours=$HOURS")
+            if [[ -n "$ALIAS" ]]; then args+=("--alias=$ALIAS"); fi
+          fi
+          /opt/preview/bin/devrouter "${args[@]}"
