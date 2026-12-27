@@ -319,7 +319,7 @@ it("makes no changes to an environment with existing instances or a stopped leas
 });
 
 it("checks the exact branch ref, control blobs and directories before admission", async () => {
-  let added = false;
+  let added = "";
   let unsafe = false,
     stale = false,
     truncated = false;
@@ -348,7 +348,7 @@ it("checks the exact branch ref, control blobs and directories before admission"
       }
       if (path.includes("/git/trees/")) {
         const files = [".devrouter.yml", ".devrouter.preview.yml", ".github/workflows", "deploy"];
-        if (added && path.endsWith(sha)) files.push("ci/new.sh");
+        if (added && path.endsWith(sha)) files.push(added);
         return Response.json({
           truncated,
           tree: files.map((pathName, n) => ({
@@ -366,9 +366,11 @@ it("checks the exact branch ref, control blobs and directories before admission"
   expect(await forge.branch("ai")).toBe(sha);
   await expect(forge.branch("main")).rejects.toThrow(/identity/);
   await check();
-  added = true;
-  await expect(check()).rejects.toThrow();
-  added = false;
+  for (const extra of ["ci/new.sh", "ci/a\nb.sh", "ci/a\u2028b.sh"]) {
+    added = extra;
+    await expect(check()).rejects.toThrow();
+  }
+  added = "";
   stale = true;
   await expect(check()).rejects.toThrow();
   stale = false;

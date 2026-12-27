@@ -126,7 +126,7 @@ function globPattern(pattern: string): RegExp {
       expression += escapeRegExp(character ?? "");
     }
   }
-  return new RegExp(`${expression}$`);
+  return new RegExp(`${expression}$`, "s");
 }
 
 function matchesAny(patterns: string[], repoPath: string): boolean {
