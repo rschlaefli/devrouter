@@ -1,6 +1,7 @@
 import { parsePreviewCommand } from "../command";
 import type { PreviewAdmission } from "../engine";
-import { assertRepoRelativePath } from "../manifest";
+import { assertRepoRelativePath, parsePreviewManifest } from "../manifest";
+import { previewControlMatcher } from "../plan";
 import type { PreviewSource } from "../types";
 import {
   type ForgeComment,
@@ -101,6 +102,7 @@ export class GitHubPreviewForge implements PreviewForge {
     config: string,
     manifest: string,
   ) {
+    const matchesControl = previewControlMatcher(parsePreviewManifest(manifest));
     const expected = new Set([
       ".devrouter.yml",
       ".devrouter.preview.yml",
@@ -124,7 +126,8 @@ export class GitHubPreviewForge implements PreviewForge {
       const found = new Map<string, string>();
       for (const raw of tree.tree) {
         const row = object(raw);
-        if (typeof row.path !== "string" || !expected.has(row.path)) continue;
+        if (typeof row.path !== "string" || (!expected.has(row.path) && !matchesControl(row.path)))
+          continue;
         if (
           found.has(row.path) ||
           !(
@@ -135,7 +138,7 @@ export class GitHubPreviewForge implements PreviewForge {
           throw new PreviewControlUnavailable();
         found.set(row.path, `${row.mode}:${forgeSHA(row.sha)}`);
       }
-      if (found.size !== expected.size) throw new PreviewControlUnavailable();
+      for (const path of expected) if (!found.has(path)) throw new PreviewControlUnavailable();
       return found;
     };
     if (
@@ -146,6 +149,7 @@ export class GitHubPreviewForge implements PreviewForge {
     const approved = await entries(control);
     if (head === control) return;
     const current = await entries(head);
+    if (current.size !== approved.size) throw new PreviewControlUnavailable();
     for (const [path, id] of approved)
       if (current.get(path) !== id) throw new PreviewControlUnavailable();
   }
@@ -183,10 +187,13 @@ export class GitHubPreviewForge implements PreviewForge {
     const events = initial.open
       ? await this.http.pages(`${this.repo}/issues/${forgeId(change)}/events`)
       : [];
-    const commandAfter = events
-      .map(object)
-      .filter((row) => row.event === "closed" || row.event === "reopened")
-      .reduce((time, row) => Math.max(time, forgeTime(row.created_at)), 0);
+    const commandAfter =
+      !initial.open && initial.row.closed_at
+        ? forgeTime(initial.row.closed_at)
+        : events
+            .map(object)
+            .filter((row) => row.event === "closed" || row.event === "reopened")
+            .reduce((time, row) => Math.max(time, forgeTime(row.created_at)), 0);
     if (!withSource)
       return {
         identity: { forgeHost: this.options.forgeHost, projectId: this.options.projectId, change },

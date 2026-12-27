@@ -201,6 +201,7 @@ it("checks close against GitHub and stops only the matching target", async () =>
   const options = { action: "closed", pr: "9" } as const;
   await expect(runRailwayCommand(installation, options)).rejects.toThrow(/open/);
   snapshot.open = false;
+  snapshot.commandAfter = Date.now() - 10;
   vi.mocked(installation.operator.stop).mockResolvedValue({
     state: "stopping",
     target: "pr:9",
@@ -290,6 +291,7 @@ function environmentFixture() {
     }
   });
   const provider = railwayServices(graphql, {
+    projectId: "project",
     region: "eu-test",
     limits: { web: { cpu: 1, memoryBytes: 512 } },
   });
@@ -317,6 +319,7 @@ it("makes no changes to an environment with existing instances or a stopped leas
 });
 
 it("checks the exact branch ref, control blobs and directories before admission", async () => {
+  let added = false;
   let unsafe = false,
     stale = false,
     truncated = false;
@@ -345,6 +348,7 @@ it("checks the exact branch ref, control blobs and directories before admission"
       }
       if (path.includes("/git/trees/")) {
         const files = [".devrouter.yml", ".devrouter.preview.yml", ".github/workflows", "deploy"];
+        if (added && path.endsWith(sha)) files.push("ci/new.sh");
         return Response.json({
           truncated,
           tree: files.map((pathName, n) => ({
@@ -362,6 +366,9 @@ it("checks the exact branch ref, control blobs and directories before admission"
   expect(await forge.branch("ai")).toBe(sha);
   await expect(forge.branch("main")).rejects.toThrow(/identity/);
   await check();
+  added = true;
+  await expect(check()).rejects.toThrow();
+  added = false;
   stale = true;
   await expect(check()).rejects.toThrow();
   stale = false;
@@ -391,4 +398,87 @@ it("ignores a superseded start command even if redelivered against a new head", 
     runRailwayCommand(installation, { action: "comment", pr: "9", comment: "12" }),
   ).rejects.toThrow(/superseded/);
   expect(start).not.toHaveBeenCalled();
+});
+
+it("stops a removed branch and reports a due lease without usable links", async () => {
+  const { installation } = setup();
+  const opts = { branch: "retired", requestId: "stop-me" };
+  vi.mocked(installation.operator.status).mockResolvedValue({
+    target: "branch:retired",
+    state: "running",
+    alias: "web",
+    revision: sha,
+    generation: "d".repeat(24),
+    expiresAt: new Date(Date.now() - 5000).toISOString(),
+  });
+  expect(await runRailwayCommand(installation, { ...opts, action: "status" })).toEqual({
+    version: 1,
+    target: "branch:retired",
+    state: "cleanup-pending",
+  });
+  vi.mocked(installation.operator.stop).mockResolvedValue({
+    target: "branch:retired",
+    state: "stopping",
+  });
+  expect(await runRailwayCommand(installation, { ...opts, action: "stop" })).toMatchObject({
+    state: "stopping",
+  });
+});
+it("uses the actual close timestamp when a PR closes twice on the same commit", async () => {
+  const { installation } = setup();
+  let closed = "2026-01-02T13:14:00Z";
+  installation.github = new GitHubPreviewForge({
+    apiUrl: "https://api.github.com/",
+    forgeHost: "github.com",
+    repository: "example/app",
+    projectId: "123",
+    botId: null,
+    token: async () => "dummy",
+    fetch: async (url) =>
+      Response.json(
+        new URL(String(url)).pathname.endsWith("/pulls/9")
+          ? {
+              state: "closed",
+              closed_at: closed,
+              number: 9,
+              head: { repo: { id: 123 }, sha },
+              base: { repo: { id: 123 }, sha: control },
+            }
+          : { id: 123, full_name: "example/app" },
+      ),
+  });
+  const stop = vi
+    .spyOn(installation.operator, "stop")
+    .mockResolvedValue({ target: "pr:9", state: "stopping" });
+  const close = () => runRailwayCommand(installation, { action: "closed", pr: "9" });
+  await close();
+  await close();
+  closed = "2026-01-03T12:00:00Z";
+  await close();
+  expect(stop.mock.calls[0][0].requestId).toEqual(stop.mock.calls[1][0].requestId);
+  expect(stop.mock.calls[0][0].requestId).not.toEqual(stop.mock.calls[2][0].requestId);
+});
+it("does not expire an admitted, unchanged command while preparing images", async () => {
+  const { installation, start, snapshot } = setup();
+  vi.useFakeTimers();
+  try {
+    const createdAt = Date.now() - 1200;
+    installation.github.admission = async () => ({
+      identity: snapshot.identity,
+      originalHumanRoot: true,
+      actorCanWrite: true,
+      commandId: "67",
+      createdAt,
+      command: { kind: "start", aliases: [] },
+      sameProject: true,
+      open: true,
+    });
+    const cmd = { action: "comment", pr: "9", comment: "67" } as const;
+    await runRailwayCommand(installation, cmd);
+    vi.advanceTimersByTime(16 * 60_000);
+    await start.mock.calls[0][1]();
+    await expect(runRailwayCommand(installation, cmd)).rejects.toThrow(/not authorized/);
+  } finally {
+    vi.useRealTimers();
+  }
 });

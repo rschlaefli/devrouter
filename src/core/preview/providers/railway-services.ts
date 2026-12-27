@@ -31,10 +31,11 @@ function check(ok: unknown, message: string): asserts ok {
 
 export function railwayServices(
   graphql: GraphQL,
-  policy: { region: string; limits: Record<string, Limit> },
+  policy: { projectId: string; region: string; limits: Record<string, Limit> },
 ) {
   const read = async (lease: Scope) => {
     const { environmentId } = lease;
+    check(lease.projectId === policy.projectId, "unexpected project");
     const env = object(object(await graphql(inventory, { environmentId })).environment);
     check(
       env.id === environmentId &&

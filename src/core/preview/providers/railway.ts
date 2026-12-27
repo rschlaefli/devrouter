@@ -141,11 +141,13 @@ function result(data: unknown, identity: RequestIdentity, zone: string, issued?:
       typeof generation === "string" &&
       /^[0-9a-f]{24}$/.test(generation) &&
       typeof expiresAt === "string" &&
-      Date.parse(expiresAt) > Date.now() + 180000 &&
+      (!issued || Date.parse(expiresAt) > Date.now() + 180000) &&
       Date.parse(expiresAt) <= Date.now() + (issued?.hours ?? 2) * hour &&
       (!issued || (alias === issued.alias && revision === issued.revision)),
     "invalid running lease",
   );
+  if (!issued && Date.parse(expiresAt) <= Date.now() + 180000)
+    return { ...base, state: "cleanup-pending" };
   check(
     Array.isArray(urls) &&
       urls.length > 0 &&
@@ -192,7 +194,7 @@ export async function runRailwayCommand(i: RailwayInstallation, o: RailwayOption
   check(pr === undefined || Number.isSafeInteger(pr), "invalid PR number");
   if (o.branch !== undefined)
     check(
-      i.branches.includes(o.branch) &&
+      (o.action !== "start" || i.branches.includes(o.branch)) &&
         /^[\w-][\w./-]{0,199}$/.test(o.branch) &&
         !o.branch.includes(".."),
       "branch not enabled",
@@ -231,7 +233,10 @@ export async function runRailwayCommand(i: RailwayInstallation, o: RailwayOption
     check(pr, "PR required");
     const snap = await github.snapshot(pr, false);
     check(
-      !snap.open && snap.sameProject && snap.identity.projectId === i.repositoryId,
+      !snap.open &&
+        snap.sameProject &&
+        snap.identity.projectId === i.repositoryId &&
+        (snap.commandAfter ?? 0) > 0,
       "PR is open or foreign",
     );
     return result(
@@ -259,7 +264,7 @@ export async function runRailwayCommand(i: RailwayInstallation, o: RailwayOption
         auth.identity.projectId === i.repositoryId &&
         auth.commandId === o.comment &&
         auth.createdAt <= Date.now() &&
-        Date.now() - auth.createdAt < 15 * 60_000,
+        (commandTime !== undefined || Date.now() - auth.createdAt < 15 * 60_000),
       "comment not authorized",
     );
     if (auth.command.kind === "start" || auth.command.kind === "stop") {

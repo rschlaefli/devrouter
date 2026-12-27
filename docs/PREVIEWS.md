@@ -138,7 +138,7 @@ devrouter preview closed --pr 42
 Each invocation addresses one installation. Branches require an explicit alias.
 The PR form without an alias uses the complete cumulative diff. Commands are
 explicit and single-alias. The comment entry point receives identifiers only.
-It rereads the original human comment and current permissions, rejects obsolete
+It checks a 15-minute age limit on first admission, then continues to revalidate the original human comment and permissions. It rejects obsolete
 commands and accepts `/preview start [alias]`, `/preview stop`, `/preview status`
 and `/preview profiles`. Use the same request ID on redelivery. Connect trusted
 close notifications to `closed`, which verifies current PR state. A push never
@@ -153,7 +153,7 @@ The policy is one JSON object. All fields below are required.
 | --- | --- |
 | `version`, `provider` | `1` and `railway` |
 | `repository`, `repositoryId`, `branches` | GitHub owner/name, numeric ID as a string and allowlisted source branches |
-| `controlRevision`, `controls`, `operatorSha256` | Full trusted commit, extra control paths (files or whole trees) and lowercase digest. Protect build scripts and deployment recipes. Both root manifests and the workflows tree are always checked. |
+| `controlRevision`, `controls`, `operatorSha256` | Full trusted commit, extra control paths (files or whole trees) and lowercase digest. Protect build scripts and deployment recipes. Both root manifests, the workflows tree and paths matching built-in and manifest control patterns are always checked. |
 | `omissions` | Exact planner omission identifiers allowed by the operator, e.g. an intentionally unmapped local marker |
 | `projectId`, `zone`, `region` | Dedicated private project, exclusive preview suffix and region |
 | `limits` | Per service including gateway, positive `cpu` and `memoryBytes` |
@@ -178,7 +178,7 @@ and `services`, plus `selection(alias)` for offline recipe comparison. Never use
   repository and requestId. Stop must only affect that target. Require an
   independently running expiry worker and retain uncertain ownership.
 - Return `target` and `state` (preparing, reserved, running, stopping, failed,
-  absent). Only running returns `alias`, `revision`, a 24-character lower-hex
+  absent). Status near or after cleanup reports cleanup-pending without links. Only running returns `alias`, `revision`, a 24-character lower-hex
   `generation`, `expiresAt` and selected HTTPS origin `urls`. Mark running only
   after isolation, fresh network checks and application verification.
 

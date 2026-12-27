@@ -106,7 +106,7 @@ function escapeRegExp(character: string): string {
   return "\\.^$*+?()[]{}|".includes(character) ? `\\${character}` : character;
 }
 
-function globMatches(pattern: string, repoPath: string): boolean {
+function globPattern(pattern: string): RegExp {
   let expression = "^";
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern[index];
@@ -126,23 +126,28 @@ function globMatches(pattern: string, repoPath: string): boolean {
       expression += escapeRegExp(character ?? "");
     }
   }
-  return new RegExp(`${expression}$`).test(repoPath);
+  return new RegExp(`${expression}$`);
 }
 
 function matchesAny(patterns: string[], repoPath: string): boolean {
-  return patterns.some((pattern) => globMatches(pattern, repoPath));
+  return patterns.some((pattern) => globPattern(pattern).test(repoPath));
 }
 
 function changePaths(change: PreviewSource["changes"][number]): string[] {
   return Array.from(new Set([change.path, ...(change.oldPath ? [change.oldPath] : [])])).sort();
 }
 
+export function previewControlMatcher(manifest: PreviewManifest) {
+  const patterns = [...DEPLOYED_CONTROL_PATHS, ...manifest.selection.controlPaths].map(globPattern);
+  return (file: string) => patterns.some((pattern) => pattern.test(file));
+}
+
 function controlChanges(manifest: PreviewManifest, source: PreviewSource): string[] {
-  const patterns = [...DEPLOYED_CONTROL_PATHS, ...manifest.selection.controlPaths];
+  const matchesControl = previewControlMatcher(manifest);
   const matches = new Set<string>();
   for (const change of source.changes) {
     for (const repoPath of changePaths(change)) {
-      if (matchesAny(patterns, repoPath)) matches.add(repoPath);
+      if (matchesControl(repoPath)) matches.add(repoPath);
     }
   }
   return [...matches].sort();
