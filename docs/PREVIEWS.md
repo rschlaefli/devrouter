@@ -68,6 +68,13 @@ one image or build recipe. Builds use repository-relative context/Dockerfile
 paths. Planning never executes application commands. Resources form a dependency
 graph, emitted in deterministic dependency order.
 
+Use `dependsOn` for required members. Use `dependsOnIfSelected` for ordering
+when another profile capability already selected a service. For example, a
+fixture job can wait for an optional search service while a database-only
+preview skips search altogether. Both fields must reference known resources
+and their combined graph must be acyclic. The planner expands conditional
+edges into ordinary `dependsOn` entries before handing a plan to any provider.
+
 ## Manual and automatic selection
 
 `--alias chat` selects one declared alias; `--alias chat,ai` requires that union in

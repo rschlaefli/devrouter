@@ -325,6 +325,13 @@ function orderedResourceClosure(
   manifest: PreviewManifest,
   initial: Iterable<string>,
 ): Array<Resource & { id: string }> {
+  // Compute membership before ordering. An ordering-only edge must never
+  // pull a service or any of its credentials into an unrelated profile.
+  const roots = uniqueSorted(initial);
+  const members = new Set(roots);
+  for (const id of members) {
+    for (const dependency of manifest.resources[id]?.dependsOn ?? []) members.add(dependency);
+  }
   const ordered: Array<Resource & { id: string }> = [];
   const completed = new Set<string>();
   const visiting = new Set<string>();
@@ -334,12 +341,15 @@ function orderedResourceClosure(
     const resource = manifest.resources[id];
     if (!resource) fail(`selected preview resource '${id}' is not defined.`);
     visiting.add(id);
-    for (const dependency of [...(resource.dependsOn ?? [])].sort()) visit(dependency);
+    const { dependsOnIfSelected, ...resolved } = resource;
+    const extra = dependsOnIfSelected?.filter((name) => members.has(name));
+    if (extra?.length) resolved.dependsOn = [...(resource.dependsOn ?? []), ...extra];
+    for (const dependency of [...(resolved.dependsOn ?? [])].sort()) visit(dependency);
     visiting.delete(id);
     completed.add(id);
-    ordered.push({ id, ...resource });
+    ordered.push({ id, ...resolved });
   };
-  for (const id of uniqueSorted(initial)) visit(id);
+  for (const id of roots) visit(id);
   return ordered;
 }
 

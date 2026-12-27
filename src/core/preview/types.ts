@@ -44,7 +44,7 @@ export type PreviewManifest = {
     services: Record<string, string[]>;
     processes: Record<string, string[]>;
   };
-  resources: Record<string, PreviewResource>;
+  resources: Record<string, PreviewResource & { dependsOnIfSelected?: string[] }>;
   selection: {
     rules: PreviewSelectionRule[];
     ignorePaths: string[];
