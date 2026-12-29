@@ -171,7 +171,7 @@ remaining budget and the applicability of all caps to its installation before
 billing. Offline planning and the estimate never confer permission.
 
 The module's default export receives `version`, `repository`, `projectId`,
-`controlRevision`, `zone`, the bounded `graphql(document, variables)` transport
+`controlRevision`, `zone`, the bounded `graphql(document, variables, beforeSend)` transport
 and `services`, plus `selection(alias)` for offline recipe comparison. Never use that unbound selection to grant admission. Return a trusted object implementing these asynchronous methods:
 
 - `start(request, recheck)` gets version 1, project, repository, target
@@ -188,6 +188,19 @@ and `services`, plus `selection(alias)` for offline recipe comparison. Never use
   absent). Status near or after cleanup reports cleanup-pending without links. Only running returns `alias`, `revision`, a 24-character lower-hex
   `generation`, `expiresAt` and selected HTTPS origin `urls`. Mark running only
   after isolation, fresh network checks and application verification.
+
+Each command shares one Railway client across the operator and service setup.
+It spaces request starts 200 ms apart, with a 20-second timeout including the
+wait. Supply a synchronous `beforeSend` function for each mutation. Recheck
+the current lease and deadline in that function, throw on refusal and return
+nothing on success. Only explicit `query` documents may omit this check.
+Deletion uses its own ownership check so stopping a preview still permits
+cleanup. The client never retries writes.
+
+Budget the worker and other clients separately. The per-command limit of
+five starts per second leaves five for other clients on Hobby. Check the
+[account limits](https://docs.railway.com/integrations/api) and reserve hourly
+capacity for cleanup before starting.
 
 After binding the new environment ID, call `services.prepare(lease, instances,
 guard)` with service IDs, names and optional digest-pinned images and start

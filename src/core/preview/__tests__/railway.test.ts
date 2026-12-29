@@ -235,6 +235,84 @@ it("rejects unrelated URLs and strips arbitrary operator errors and fields", asy
   expect(send).toHaveBeenCalledOnce();
 });
 
+describe("Railway dispatch", () => {
+  it("spaces concurrent starts without waiting for earlier responses", async () => {
+    vi.useFakeTimers();
+    try {
+      const starts: number[] = [];
+      const graphql = railwayGraphQL("test", async () => {
+        starts.push(performance.now());
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        return Response.json({ data: { ok: true } });
+      });
+      const requests = Array.from({ length: 12 }, () => graphql("query inventory", {}));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(starts).toHaveLength(3);
+      await vi.runAllTimersAsync();
+      expect(await Promise.all(requests)).toHaveLength(12);
+      for (const [index, time] of starts.entries()) {
+        if (index > 0) expect(time - starts[index - 1]).toBeGreaterThanOrEqual(200);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks queued writes, rejects unguarded mutations and keeps cleanup available", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn(async () => Response.json({ data: { ok: true } }));
+      const graphql = railwayGraphQL("test", send);
+      let stopped = false;
+      await graphql("query inventory", {});
+      const result = Promise.allSettled([
+        graphql("mutation legacy", {}),
+        graphql("mutation asyncGuard", {}, async () => {
+          throw new Error("private");
+        }),
+        graphql("mutation create", {}, () => {
+          if (stopped) throw new Error("private");
+        }),
+        graphql("mutation delete", {}, () => {}),
+      ]);
+      await vi.advanceTimersByTimeAsync(100);
+      stopped = true;
+      await vi.runAllTimersAsync();
+      const [legacy, asynchronous, cancelled, cleanup] = await result;
+      expect(legacy.status).toBe("rejected");
+      expect(asynchronous.status).toBe("rejected");
+      expect(cancelled).toEqual({
+        status: "rejected",
+        reason: new Error("Railway operation unconfirmed."),
+      });
+      expect(cleanup.status).toBe("fulfilled");
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never sends a request that expired in its guard or behind an earlier dispatch", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn(async () => Response.json({ data: { ok: true } }));
+      const graphql = railwayGraphQL("test", send);
+      const result = Promise.allSettled([
+        graphql("mutation deploy", {}, () => {
+          vi.setSystemTime(Date.now() + 20_001);
+        }),
+        graphql("mutation delete", {}, () => {}),
+      ]);
+      expect((await result).every((r) => r.status === "rejected")).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+      await graphql("query inventory", {});
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 function environmentFixture() {
   const nodes: Record<string, unknown>[] = [];
   const events: string[] = [];
@@ -316,6 +394,28 @@ it("makes no changes to an environment with existing instances or a stopped leas
     }),
   ).rejects.toThrow("stopped");
   expect(events).not.toContain("stagePrivate");
+});
+
+it.each([
+  "stagePrivate",
+  "commitPrivate",
+])("guards %s at dispatch after preflight", async (operation) => {
+  const { tenant, selection, graphql, events } = environmentFixture();
+  let stopped = false;
+  const provider = railwayServices(
+    async (document, variables, beforeSend) => {
+      if (document.startsWith(`mutation ${operation}`)) stopped = true;
+      beforeSend?.();
+      return graphql(document, variables);
+    },
+    { projectId: "project", region: "eu-test", limits: { web: { cpu: 1, memoryBytes: 512 } } },
+  );
+  await expect(
+    provider.prepare(tenant, selection, () => {
+      if (stopped) throw new Error("stopped");
+    }),
+  ).rejects.toThrow("stopped");
+  expect(events).not.toContain(operation);
 });
 
 it("checks the exact branch ref, control blobs and directories before admission", async () => {

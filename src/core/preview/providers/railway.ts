@@ -74,15 +74,54 @@ export type RailwayInstallation = {
 // Workspace auth only. No configurable endpoint, redirect, provider error text or mutation retries.
 export function railwayGraphQL(token: string, send: typeof fetch = fetch) {
   check(typeof token === "string" && !!token && !/\s/.test(token), "missing workspace credential");
-  return async (query: string, variables: Record<string, unknown>) => {
+  // Share one queue per command. Reserve half of Hobby's ten starts per
+  // second for the independent expiry worker and other operator traffic.
+  let queue = Promise.resolve();
+  let nextStart = 0;
+  return async (query: string, variables: Record<string, unknown>, beforeSend?: () => void) => {
     try {
-      const response = await send("https://backboard.railway.com/graphql/v2", {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(20000),
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ query, variables }),
+      // Only explicit read documents can run without a fresh dispatch guard.
+      if (!beforeSend && !/^\s*query\b/.test(query)) throw new Error();
+      const timeout = 20_000;
+      const deadline = Date.now() + timeout;
+      const started = performance.now();
+      const signal = AbortSignal.timeout(timeout);
+      const body = JSON.stringify({ query, variables });
+      const start = queue.then(async () => {
+        while (performance.now() < nextStart) {
+          const wait = Math.ceil(nextStart - performance.now());
+          await new Promise((resolve) => setTimeout(resolve, wait));
+        }
+        signal.throwIfAborted();
+        const result = beforeSend?.();
+        if (result !== undefined) {
+          // A misconfigured async guard must neither authorize a write nor
+          // leak its rejection outside the provider's redaction boundary.
+          void Promise.resolve(result).catch(() => {});
+          throw new Error();
+        }
+        // Guard code can itself block on the lease journal. Recheck elapsed
+        // time synchronously before handing a write to the network.
+        if (Date.now() >= deadline || performance.now() - started >= timeout) throw new Error();
+        // Release the next turn at dispatch, without waiting for the response.
+        try {
+          const response = send("https://backboard.railway.com/graphql/v2", {
+            method: "POST",
+            redirect: "error",
+            signal,
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body,
+          });
+          return { response };
+        } finally {
+          nextStart = performance.now() + 200;
+        }
       });
+      queue = start.then(
+        () => undefined,
+        () => undefined,
+      );
+      const response = await (await start).response;
       const result = JSON.parse(await readPreviewResponse(response, "Railway"));
       if (
         response.ok &&

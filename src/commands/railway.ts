@@ -111,8 +111,11 @@ export async function runRailwayCLI(action: RailwayOptions["action"], options: O
     botId: null,
     token: async () => token ?? "",
   });
-  const send = async (query: string, variables: Record<string, unknown>) =>
-    railwayGraphQL(process.env.RAILWAY_WORKSPACE_TOKEN ?? "")(query, variables);
+  let client: ReturnType<typeof railwayGraphQL> | undefined;
+  const send: ReturnType<typeof railwayGraphQL> = (...args) => {
+    client ??= railwayGraphQL(process.env.RAILWAY_WORKSPACE_TOKEN ?? "");
+    return client(...args);
+  };
   const services = railwayServices(send, policy);
   try {
     const create = (await import(pathToFileURL(adapter).href)).default;

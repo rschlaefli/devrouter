@@ -3,7 +3,11 @@ import { forgeObject as object } from "../forge/status";
 type Scope = { environmentId: string; projectId: string; name: string };
 type Instance = { id: string; name: string; image?: string; startCommand?: string };
 type Limit = { cpu: number; memoryBytes: number };
-type GraphQL = (document: string, variables: Record<string, unknown>) => Promise<unknown>;
+type GraphQL = (
+  document: string,
+  variables: Record<string, unknown>,
+  beforeSend?: () => void,
+) => Promise<unknown>;
 
 // Use a single environment-scoped patch. Project-wide service settings may
 // affect sibling environments and must never be used for preview startup.
@@ -138,7 +142,7 @@ export function railwayServices(
       check(!(await read(lease)).length, "expected an empty environment");
       guard();
       const patch = object(
-        object(await graphql(stage, { environmentId, input: { services } }))
+        object(await graphql(stage, { environmentId, input: { services } }, guard))
           .environmentStageChanges,
       );
       check(
@@ -150,7 +154,7 @@ export function railwayServices(
       );
       guard();
       const committed = object(
-        await graphql(commit, { environmentId, skipDeploys: true }),
+        await graphql(commit, { environmentId, skipDeploys: true }, guard),
       ).environmentPatchCommitStaged;
       check(typeof committed === "string" && !!committed, "unconfirmed patch");
       return verify(lease, selected, true);
