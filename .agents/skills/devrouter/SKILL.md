@@ -234,6 +234,10 @@ profiles:
   selective configuration preserves lifecycle fields and changes only
   `runServices`.
 
+## Railway operator
+
+Use `devrouter preview plan --alias <name> --json` for credential-free inspection. Branch and PR starts, status, stop and comment delivery require an explicitly installed private operator. Follow `docs/PREVIEWS.md`. Never load operator code or credentials from a candidate checkout.
+
 ## Automation profile plans
 
 Use `devrouter profile resolve --json` when automation only needs exact selected

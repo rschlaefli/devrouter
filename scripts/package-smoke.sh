@@ -102,6 +102,7 @@ const required = new Set([
   'package/dist/devrouter.js',
   'package/dist/devrouter-lifecycle-worker.js',
   'package/assets/preview/github.yml',
+  'package/assets/preview/railway.yml',
   'package/assets/preview/github-sweep.yml',
   'package/assets/preview/installation.json',
   'package/assets/preview/gitlab.yml',
@@ -263,6 +264,7 @@ run_probe help "$DEVROUTER_BIN" --help
 grep -Fq 'Usage: devrouter' "$PROBE_DIR/help.txt" || fail "help probe did not identify devrouter"
 grep -Fq 'workspace' "$PROBE_DIR/help.txt" || fail "help probe omitted workspace command"
 
+run_probe railway-help "$DEVROUTER_BIN" preview start --help
 run_probe ensure-help "$DEVROUTER_BIN" ensure --help
 grep -Fq -- '--repair' "$PROBE_DIR/ensure-help.txt" || fail "ensure omitted repair option"
 grep -Fq -- '--variant <name>' "$PROBE_DIR/ensure-help.txt" || fail "ensure omitted runtime variant option"

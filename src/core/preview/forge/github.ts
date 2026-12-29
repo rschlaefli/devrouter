@@ -1,6 +1,7 @@
 import { parsePreviewCommand } from "../command";
 import type { PreviewAdmission } from "../engine";
-import { assertRepoRelativePath } from "../manifest";
+import { assertRepoRelativePath, parsePreviewManifest } from "../manifest";
+import { previewControlMatcher } from "../plan";
 import type { PreviewSource } from "../types";
 import {
   type ForgeComment,
@@ -27,7 +28,7 @@ export class GitHubPreviewForge implements PreviewForge {
       forgeHost: string;
       repository: string;
       projectId: string;
-      botId: string;
+      botId: string | null;
       token: () => Promise<string>;
       fetch?: typeof fetch;
     },
@@ -39,7 +40,7 @@ export class GitHubPreviewForge implements PreviewForge {
     )
       throw new Error("Invalid trusted GitHub repository.");
     forgeId(options.projectId);
-    forgeId(options.botId);
+    if (options.botId !== null) forgeId(options.botId);
     const api = new URL(options.apiUrl);
     if (
       options.forgeHost === "github.com"
@@ -81,6 +82,77 @@ export class GitHubPreviewForge implements PreviewForge {
       open: row.state === "open" && row.merged !== true,
     };
   }
+  async branch(name: string): Promise<string> {
+    await this.repository();
+    assertRepoRelativePath(name, "branch");
+    const ref = `heads/${name.split("/").map(encodeURIComponent).join("/")}`;
+    const row = object((await this.http.request("GET", `${this.repo}/git/ref/${ref}`)).data);
+    const commit = object(row.object);
+    if (row.ref !== `refs/heads/${name}` || commit.type !== "commit")
+      throw new Error("GitHub branch identity changed.");
+    return forgeSHA(commit.sha);
+  }
+
+  // A cumulative diff cannot detect a branch retaining an older version of
+  // the controller. Compare Git objects, including whole protected subtrees.
+  async assertControls(
+    head: string,
+    control: string,
+    paths: string[],
+    config: string,
+    manifest: string,
+  ) {
+    const matchesControl = previewControlMatcher(parsePreviewManifest(manifest));
+    const expected = new Set([
+      ".devrouter.yml",
+      ".devrouter.preview.yml",
+      ".github/workflows",
+      ...paths,
+    ]);
+    for (const path of expected) assertRepoRelativePath(path, "preview control");
+    const entries = async (sha: string) => {
+      const tree = object(
+        (
+          await this.http.request(
+            "GET",
+            `${this.repo}/git/trees/${forgeSHA(sha)}?recursive=1`,
+            undefined,
+            16 * 1024 * 1024,
+          )
+        ).data,
+      );
+      if (tree.truncated !== false || !Array.isArray(tree.tree))
+        throw new PreviewControlUnavailable();
+      const found = new Map<string, string>();
+      for (const raw of tree.tree) {
+        const row = object(raw);
+        if (typeof row.path !== "string" || (!expected.has(row.path) && !matchesControl(row.path)))
+          continue;
+        if (
+          found.has(row.path) ||
+          !(
+            (row.type === "tree" && row.mode === "040000") ||
+            (row.type === "blob" && (row.mode === "100644" || row.mode === "100755"))
+          )
+        )
+          throw new PreviewControlUnavailable();
+        found.set(row.path, `${row.mode}:${forgeSHA(row.sha)}`);
+      }
+      for (const path of expected) if (!found.has(path)) throw new PreviewControlUnavailable();
+      return found;
+    };
+    if (
+      (await this.file(control, ".devrouter.yml")) !== config ||
+      (await this.file(control, ".devrouter.preview.yml")) !== manifest
+    )
+      throw new PreviewControlUnavailable();
+    const approved = await entries(control);
+    if (head === control) return;
+    const current = await entries(head);
+    if (current.size !== approved.size) throw new PreviewControlUnavailable();
+    for (const [path, id] of approved)
+      if (current.get(path) !== id) throw new PreviewControlUnavailable();
+  }
   async file(revision: string, filename: string): Promise<string> {
     forgeSHA(revision);
     assertRepoRelativePath(filename, "reviewed control file");
@@ -115,10 +187,13 @@ export class GitHubPreviewForge implements PreviewForge {
     const events = initial.open
       ? await this.http.pages(`${this.repo}/issues/${forgeId(change)}/events`)
       : [];
-    const commandAfter = events
-      .map(object)
-      .filter((row) => row.event === "closed" || row.event === "reopened")
-      .reduce((time, row) => Math.max(time, forgeTime(row.created_at)), 0);
+    const commandAfter =
+      !initial.open && initial.row.closed_at
+        ? forgeTime(initial.row.closed_at)
+        : events
+            .map(object)
+            .filter((row) => row.event === "closed" || row.event === "reopened")
+            .reduce((time, row) => Math.max(time, forgeTime(row.created_at)), 0);
     if (!withSource)
       return {
         identity: { forgeHost: this.options.forgeHost, projectId: this.options.projectId, change },
@@ -364,6 +439,7 @@ export class GitHubPreviewForge implements PreviewForge {
     } catch {
       throw new PreviewForgeNotSent();
     }
+    if (this.options.botId === null) throw new Error("Read-only preview forge.");
     if (!body.startsWith(PREVIEW_STATUS_MARKER))
       throw new Error("Preview status has no ownership marker.");
     if (Buffer.byteLength(body) > 32 * 1024) throw new Error("Preview status exceeds its bound.");

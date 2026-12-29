@@ -478,6 +478,25 @@ profileCommand
 const previewCommand = program
   .command("preview")
   .description("Inspect opt-in remote previews without starting a local runtime");
+for (const action of ["start", "status", "stop", "profiles", "comment", "closed"] as const) {
+  previewCommand
+    .command(action)
+    .description(`Run the installed Railway preview ${action} command`)
+    .option("--installation <path>", "Absolute private railway.json path pinned by the operator")
+    .option("--branch <name>", "Allowed source branch")
+    .option("--pr <number>", "Same-repository GitHub pull request")
+    .option("--comment <id>", "Revalidate an original GitHub PR comment")
+    .option("--request-id <id>", "Unique operator request ID, reused across retries")
+    .option("--hours <number>", "1 or 2 (default 2)")
+    .option("--alias <name>", "One reviewed preview alias (required for a branch)")
+    .option("--json", "Emit machine-readable output")
+    .action(
+      withErrorHandling(async (options) => {
+        const { runRailwayCLI } = await import("./commands/railway");
+        await runRailwayCLI(action, options);
+      }),
+    );
+}
 previewCommand
   .command("plan")
   .description("Resolve a preview manifest into an offline resource plan")

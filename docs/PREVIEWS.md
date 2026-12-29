@@ -68,6 +68,13 @@ one image or build recipe. Builds use repository-relative context/Dockerfile
 paths. Planning never executes application commands. Resources form a dependency
 graph, emitted in deterministic dependency order.
 
+Use `dependsOn` for required members. Use `dependsOnIfSelected` for ordering
+when another profile capability already selected a service. For example, a
+fixture job can wait for an optional search service while a database-only
+preview skips search altogether. Both fields must reference known resources
+and their combined graph must be acyclic. The planner expands conditional
+edges into ordinary `dependsOn` entries before handing a plan to any provider.
+
 ## Manual and automatic selection
 
 `--alias chat` selects one declared alias; `--alias chat,ai` requires that union in
@@ -103,6 +110,116 @@ Devrouter config files, GitHub workflows and CI paths. Renames consider both pat
 The CLI plans offline and composes an installed forge controller, durable lifecycle
 and Northflank adapter. A successful plan or source test does not qualify a running
 preview. Installation-specific live proofs gate admission.
+
+## Railway previews from a trusted operator
+
+This separate installation path uses the same profile planner. It does not
+require Azure or Northflank. There is no candidate checkout at execution time.
+Keep your application recipe, account-specific observation hooks and the single
+durable expiry journal on a private host. Pin the CLI, the operator module and
+all its imports to reviewed revisions. Never expose that host or its credentials
+to public-repository workflow jobs.
+
+Use `DEVROUTER_RAILWAY_INSTALLATION` for the absolute canonical path to
+`railway.json`. Its directory must be private (0700) and owned by the operator.
+Place regular, owner-controlled files beside it: `.devrouter.yml`,
+`.devrouter.preview.yml` and `operator.mjs`. Pin the latter's SHA-256 as
+`operatorSha256`. The two manifests must match the installed control commit.
+A path argument for effects must match the pinned environment variable.
+Supply the workspace-scoped `RAILWAY_WORKSPACE_TOKEN` and
+`DEVROUTER_PREVIEW_GITHUB_TOKEN` to the trusted process only. No personal token
+or secret value belongs in the policy. Review read permissions for GitHub refs,
+PR files, collaborator permission and original-comment metadata. Authorize
+any separate image preparation and application credentials independently.
+
+```sh
+devrouter preview profiles --json
+devrouter preview start --branch main --alias web --hours 1 --request-id manual-01
+devrouter preview start --pr 42 --request-id manual-02
+devrouter preview status --pr 42
+devrouter preview stop --pr 42 --request-id stop-02
+devrouter preview comment --pr 42 --comment 123456
+devrouter preview closed --pr 42
+```
+
+Each invocation addresses one installation. Branches require an explicit alias.
+The PR form without an alias uses the complete cumulative diff. Commands are
+explicit and single-alias. The comment entry point receives identifiers only.
+It checks a 15-minute age limit on first admission, then continues to revalidate the original human comment and permissions. It rejects obsolete
+commands and accepts `/preview start [alias]`, `/preview stop`, `/preview status`
+and `/preview profiles`. Use the same request ID on redelivery. Connect trusted
+close notifications to `closed`, which verifies current PR state. A push never
+starts or refreshes a preview. Extensions are disabled. Success and status
+output are JSON. The operator decides when a deployment is usable.
+
+### Version 1 operator contract
+
+The policy is one JSON object. All fields below are required.
+
+| Fields | Meaning |
+| --- | --- |
+| `version`, `provider` | `1` and `railway` |
+| `repository`, `repositoryId`, `branches` | GitHub owner/name, numeric ID as a string and allowlisted source branches |
+| `controlRevision`, `controls`, `operatorSha256` | Full trusted commit, extra control paths (files or whole trees) and lowercase digest. Protect build scripts and deployment recipes. Both root manifests, the workflows tree and paths matching built-in and manifest control patterns are always checked. |
+| `omissions` | Exact planner omission identifiers allowed by the operator, e.g. an intentionally unmapped local marker |
+| `projectId`, `zone`, `region` | Dedicated private project, exclusive preview suffix and region |
+| `limits` | Per service including gateway, positive `cpu` and `memoryBytes` |
+| `prices` | `validUntil` UTC, positive `hourlyCents` per resource including volumes and gateway, positive integer `reserveCents` and `maxCents`. Include cleanup, traffic and external usage conservatively. |
+
+The estimate is rounded up and must fit the policy. The operator still checks
+remaining budget and the applicability of all caps to its installation before
+billing. Offline planning and the estimate never confer permission.
+
+The module's default export receives `version`, `repository`, `projectId`,
+`controlRevision`, `zone`, the bounded `graphql(document, variables, beforeSend)` transport
+and `services`, plus `selection(alias)` for offline recipe comparison. Never use that unbound selection to grant admission. Return a trusted object implementing these asynchronous methods:
+
+- `start(request, recheck)` gets version 1, project, repository, target
+  (`branch:name` or `pr:number`), opaque `requestId`, `revision`,
+  `controlRevision`, `manifestDigest`, `localConfigDigest`, `zone`, `hours`,
+  `alias`, ordered resource IDs in `resources` and `quoteCents`. Claim the
+  ID durably before side effects. Recheck after preparing images and before
+  allocation. Keep exactly one authoritative lease across commands, including
+  cancellation, supervisor restarts and lost acknowledgments.
+- `status(identity)` and `stop(identity)` receive version, target, projectId,
+  repository and requestId. Stop must only affect that target. Require an
+  independently running expiry worker and retain uncertain ownership.
+- Return `target` and `state` (preparing, reserved, running, stopping, failed,
+  absent). Status near or after cleanup reports cleanup-pending without links. Only running returns `alias`, `revision`, a 24-character lower-hex
+  `generation`, `expiresAt` and selected HTTPS origin `urls`. Mark running only
+  after isolation, fresh network checks and application verification.
+
+Each command shares one Railway client across the operator and service setup.
+It spaces request starts 200 ms apart, with a 20-second timeout including the
+wait. Supply a synchronous `beforeSend` function for each mutation. Recheck
+the current lease and deadline in that function, throw on refusal and return
+nothing on success. Only explicit `query` documents may omit this check.
+Deletion uses its own ownership check so stopping a preview still permits
+cleanup. The client never retries writes.
+
+Budget the worker and other clients separately. The per-command limit of
+five starts per second leaves five for other clients on Hobby. Check the
+[account limits](https://docs.railway.com/integrations/api) and reserve hourly
+capacity for cleanup before starting.
+
+After binding the new environment ID, call `services.prepare(lease, instances,
+guard)` with service IDs, names and optional digest-pinned images and start
+commands. The synchronous guard throws on a fenced lease. The provider requires
+an empty, isolated environment and commits one scoped patch with automatic
+deployment skipped. It verifies instance membership and limits before returning.
+Call `services.verify(lease, instances)` again before activation. Missing bounds,
+unexpected deployments, unsupported provider responses or membership drift
+must trigger cleanup. The operator owns data template installation, per-service
+credentials, service readiness, trusted ingress and independent absence.
+It must never retry an uncertain create, deploy or deletion by name.
+
+[The sample caller](../assets/preview/railway.yml) is disabled by default.
+Install only in a separate private control repository, with protected workflow
+changes, a restricted runner group, a protected environment, pinned executable
+and isolated job identity. It never checks out a candidate. Use an authenticated
+relay that sends numeric hints only for PR comments or closure. No relay, runner,
+credential, timer or provider is installed by this package. Real account caps,
+private service creation, traffic policy and cleanup need live qualification.
 
 ## Durable control building blocks
 

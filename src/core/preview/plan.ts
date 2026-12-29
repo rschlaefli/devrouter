@@ -106,7 +106,7 @@ function escapeRegExp(character: string): string {
   return "\\.^$*+?()[]{}|".includes(character) ? `\\${character}` : character;
 }
 
-function globMatches(pattern: string, repoPath: string): boolean {
+function globPattern(pattern: string): RegExp {
   let expression = "^";
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern[index];
@@ -126,23 +126,28 @@ function globMatches(pattern: string, repoPath: string): boolean {
       expression += escapeRegExp(character ?? "");
     }
   }
-  return new RegExp(`${expression}$`).test(repoPath);
+  return new RegExp(`${expression}$`, "s");
 }
 
 function matchesAny(patterns: string[], repoPath: string): boolean {
-  return patterns.some((pattern) => globMatches(pattern, repoPath));
+  return patterns.some((pattern) => globPattern(pattern).test(repoPath));
 }
 
 function changePaths(change: PreviewSource["changes"][number]): string[] {
   return Array.from(new Set([change.path, ...(change.oldPath ? [change.oldPath] : [])])).sort();
 }
 
+export function previewControlMatcher(manifest: PreviewManifest) {
+  const patterns = [...DEPLOYED_CONTROL_PATHS, ...manifest.selection.controlPaths].map(globPattern);
+  return (file: string) => patterns.some((pattern) => pattern.test(file));
+}
+
 function controlChanges(manifest: PreviewManifest, source: PreviewSource): string[] {
-  const patterns = [...DEPLOYED_CONTROL_PATHS, ...manifest.selection.controlPaths];
+  const matchesControl = previewControlMatcher(manifest);
   const matches = new Set<string>();
   for (const change of source.changes) {
     for (const repoPath of changePaths(change)) {
-      if (matchesAny(patterns, repoPath)) matches.add(repoPath);
+      if (matchesControl(repoPath)) matches.add(repoPath);
     }
   }
   return [...matches].sort();
@@ -320,6 +325,13 @@ function orderedResourceClosure(
   manifest: PreviewManifest,
   initial: Iterable<string>,
 ): Array<Resource & { id: string }> {
+  // Compute membership before ordering. An ordering-only edge must never
+  // pull a service or any of its credentials into an unrelated profile.
+  const roots = uniqueSorted(initial);
+  const members = new Set(roots);
+  for (const id of members) {
+    for (const dependency of manifest.resources[id]?.dependsOn ?? []) members.add(dependency);
+  }
   const ordered: Array<Resource & { id: string }> = [];
   const completed = new Set<string>();
   const visiting = new Set<string>();
@@ -329,12 +341,15 @@ function orderedResourceClosure(
     const resource = manifest.resources[id];
     if (!resource) fail(`selected preview resource '${id}' is not defined.`);
     visiting.add(id);
-    for (const dependency of [...(resource.dependsOn ?? [])].sort()) visit(dependency);
+    const { dependsOnIfSelected, ...resolved } = resource;
+    const extra = dependsOnIfSelected?.filter((name) => members.has(name));
+    if (extra?.length) resolved.dependsOn = [...(resource.dependsOn ?? []), ...extra];
+    for (const dependency of [...(resolved.dependsOn ?? [])].sort()) visit(dependency);
     visiting.delete(id);
     completed.add(id);
-    ordered.push({ id, ...resource });
+    ordered.push({ id, ...resolved });
   };
-  for (const id of uniqueSorted(initial)) visit(id);
+  for (const id of roots) visit(id);
   return ordered;
 }
 

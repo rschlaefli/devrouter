@@ -212,8 +212,8 @@ function parseResources(value: unknown): PreviewManifest["resources"] {
       definition,
       ["kind"],
       isContainer
-        ? ["image", "build", "imageTarget", "dependsOn", "ports", "command"]
-        : ["dependsOn"],
+        ? ["image", "build", "imageTarget", "dependsOn", "dependsOnIfSelected", "ports", "command"]
+        : ["dependsOn", "dependsOnIfSelected"],
       `resources.${id}`,
     );
 
@@ -221,7 +221,19 @@ function parseResources(value: unknown): PreviewManifest["resources"] {
       definition.dependsOn === undefined
         ? undefined
         : readNameArray(definition.dependsOn, `resources.${id}.dependsOn`, { allowEmpty: true });
-    const common = { kind: resourceKind, ...(dependsOn ? { dependsOn } : {}) };
+    const dependsOnIfSelected =
+      definition.dependsOnIfSelected === undefined
+        ? undefined
+        : readNameArray(definition.dependsOnIfSelected, `resources.${id}.dependsOnIfSelected`, {
+            allowEmpty: true,
+          });
+    if (dependsOnIfSelected?.some((name) => dependsOn?.includes(name)))
+      fail(`resources.${id} has a duplicate dependency.`);
+    const common = {
+      kind: resourceKind,
+      ...(dependsOn ? { dependsOn } : {}),
+      ...(dependsOnIfSelected ? { dependsOnIfSelected } : {}),
+    };
     if (!isContainer) {
       resources.push([id, common]);
       continue;
@@ -423,9 +435,11 @@ function parseSelection(
 
 function assertResourceGraph(resources: PreviewManifest["resources"]): void {
   for (const [id, resource] of Object.entries(resources)) {
-    for (const dependency of resource.dependsOn ?? []) {
-      if (!Object.hasOwn(resources, dependency)) {
-        fail(`resources.${id}.dependsOn references unknown resource '${dependency}'.`);
+    for (const field of ["dependsOn", "dependsOnIfSelected"] as const) {
+      for (const dependency of resource[field] ?? []) {
+        if (!Object.hasOwn(resources, dependency)) {
+          fail(`resources.${id}.${field} references unknown resource '${dependency}'.`);
+        }
       }
     }
   }
@@ -441,7 +455,11 @@ function assertResourceGraph(resources: PreviewManifest["resources"]): void {
     }
     states.set(id, "visiting");
     stack.push(id);
-    for (const dependency of [...(resources[id]?.dependsOn ?? [])].sort()) visit(dependency);
+    for (const dependency of [
+      ...(resources[id]?.dependsOn ?? []),
+      ...(resources[id]?.dependsOnIfSelected ?? []),
+    ].sort())
+      visit(dependency);
     stack.pop();
     states.set(id, "visited");
   };

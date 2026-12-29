@@ -132,6 +132,42 @@ function plan(
 }
 
 describe("preview plan", () => {
+  it("orders dependencies only if they belong to the selected graph", () => {
+    const preview = parsePreviewManifest(
+      manifestSource().replace(
+        "kind: postgres",
+        "kind: postgres\n    dependsOnIfSelected: [cache]",
+      ),
+    );
+    // The cache is selected transitively by worker -> api. It is not a database requirement.
+    const withCache = plan(preview, { aliases: ["ai"] }).resources;
+    expect(withCache.find((r) => r.id === "db")).toEqual({
+      id: "db",
+      kind: "postgres",
+      dependsOn: ["assets", "cache"],
+    });
+    expect(withCache.findIndex((r) => r.id === "cache")).toBeLessThan(
+      withCache.findIndex((r) => r.id === "db"),
+    );
+    const databaseOnly = plan(preview, { aliases: ["data"] }).resources;
+    expect(databaseOnly.map((r) => r.id)).toEqual(["assets", "db"]);
+    expect(databaseOnly[1]).toEqual({ id: "db", kind: "postgres", dependsOn: ["assets"] });
+  });
+
+  it("validates conditional references and cycles before selection", () => {
+    for (const [id, problem] of [
+      ["unknown", /unknown resource/],
+      ["api", /dependency cycle/],
+      ["assets", /duplicate/],
+    ] as const) {
+      const yaml = manifestSource().replace(
+        "kind: postgres",
+        "kind: postgres\n    dependsOnIfSelected: [" + id + "]",
+      );
+      expect(() => parsePreviewManifest(yaml)).toThrow(problem);
+    }
+  });
+
   it("returns sorted alias names and delegates profile closure exactly once", () => {
     const previewManifest = manifest();
 
