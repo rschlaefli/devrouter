@@ -23,6 +23,22 @@ function definition(provider: "devsy" | "devpod") {
     },
   };
 }
+// Docker selector block published by Devsy 1.19.0 and 1.24.0.
+function contextDefinition(provider: "devsy" | "devpod" = "devsy") {
+  const base = definition(provider);
+  return {
+    ...base,
+    agent: {
+      ...base.agent,
+      docker: {
+        ...base.agent.docker,
+        env: { DOCKER_CONTEXT: "${DOCKER_CONTEXT}", DOCKER_HOST: "${DOCKER_HOST}" },
+      },
+    },
+    options: { ...base.options, DOCKER_CONTEXT: { global: true } as Record<string, unknown> },
+  };
+}
+
 describe("provider definition qualification", () => {
   it.each([
     "devsy",
@@ -54,6 +70,34 @@ describe("provider definition qualification", () => {
       },
     ]) {
       const d = definition("devsy");
+      mutate(d);
+      expect(() => qualifyNetworkProviderDefinition(d, "devsy")).toThrow();
+    }
+  });
+
+  it("accepts only Devsy's plain Docker context pass-through", () => {
+    expect(qualifyNetworkProviderDefinition(contextDefinition(), "devsy")).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(() => qualifyNetworkProviderDefinition(contextDefinition("devpod"), "devpod")).toThrow();
+    for (const mutate of [
+      (d: ReturnType<typeof contextDefinition>) => {
+        d.agent.docker.env.DOCKER_CONTEXT = "other";
+      },
+      (d: ReturnType<typeof contextDefinition>) => {
+        d.options.DOCKER_CONTEXT = { global: true, default: "other" };
+      },
+      (d: ReturnType<typeof contextDefinition>) => {
+        d.options.DOCKER_CONTEXT = {};
+      },
+      (d: ReturnType<typeof contextDefinition>) => {
+        Reflect.deleteProperty(d.options, "DOCKER_CONTEXT");
+      },
+      (d: ReturnType<typeof contextDefinition>) => {
+        Object.assign(d.agent.docker.env, { DOCKER_CONFIG: "/other" });
+      },
+    ]) {
+      const d = contextDefinition();
       mutate(d);
       expect(() => qualifyNetworkProviderDefinition(d, "devsy")).toThrow();
     }
