@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Managed network allocation accepts the Docker provider of Devsy 1.19.0 and
+  later, which passes its `DOCKER_CONTEXT` option to Docker. A configured or
+  default context is still refused.
+
 ## [0.6.9] - 2026-11-10
 
 ### Agent Adaptation Prompt

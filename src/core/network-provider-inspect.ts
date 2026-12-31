@@ -20,6 +20,15 @@ export function qualifyNetworkProviderDefinition(
   const env = object(docker.env);
   const options = object(definition.options);
   const host = object(options.DOCKER_HOST);
+  // Devsy 1.19.0 and later pass their DOCKER_CONTEXT option through to Docker.
+  // Accept only that exact pass-through without a default: a persisted context is
+  // still rejected by the binding check and startup drops the ambient value.
+  const context = object(options.DOCKER_CONTEXT ?? {});
+  const contextQualified =
+    provider === "devsy" &&
+    env.DOCKER_CONTEXT === "${DOCKER_CONTEXT}" &&
+    context.global === true &&
+    context.default === undefined;
   const dockerPath = object(options.DOCKER_PATH);
   const exec = object(definition.exec);
   const command =
@@ -38,7 +47,9 @@ export function qualifyNetworkProviderDefinition(
       ? docker.elevation !== "${DOCKER_ELEVATION}"
       : docker.elevation !== undefined && docker.elevation !== "") ||
     env.DOCKER_HOST !== "${DOCKER_HOST}" ||
-    Object.keys(env).some((key) => key !== "DOCKER_HOST") ||
+    Object.keys(env).some(
+      (key) => key !== "DOCKER_HOST" && !(key === "DOCKER_CONTEXT" && contextQualified),
+    ) ||
     host.global !== true ||
     dockerPath.default !== "docker" ||
     actualCommand.length !== 1 ||
